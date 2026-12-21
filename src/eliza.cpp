@@ -329,6 +329,13 @@ bool hollerith_defined(char c)
 }
 
 
+// return true iff given value is a valid Unicode code point
+constexpr bool valid_utf32(uint32_t c32) noexcept
+{
+    return c32 <= 0x10FFFF && !(0xD800 <= c32 && c32 <= 0xDFFF);
+}
+
+
 // return the given UTF-8 encoded string as a UTF-32 encoded string
 std::u32string utf8_to_utf32(const std::string & utf8_string)
 {
@@ -356,14 +363,6 @@ std::u32string utf8_to_utf32(const std::string & utf8_string)
             c32 = static_cast<uint32_t>(c - 0xF0);
             trailing = 3;
         }
-        else if ((c & 0xFC) == 0xF8) {
-            c32 = static_cast<uint32_t>(c - 0xF8);
-            trailing = 4;
-        }
-        else if ((c & 0xFE) == 0xFC) {
-            c32 = static_cast<uint32_t>(c - 0xFC);
-            trailing = 5;
-        }
         else
             throw std::runtime_error("utf8_to_utf32: invalid lead byte");
 
@@ -378,6 +377,9 @@ std::u32string utf8_to_utf32(const std::string & utf8_string)
             c32 |= static_cast<uint32_t>(c & 0x3F);
         }
 
+        if (!valid_utf32(c32))
+                throw std::runtime_error("utf8_to_utf32: invalid code point");
+
         s += c32;
     }
 
@@ -388,6 +390,8 @@ std::u32string utf8_to_utf32(const std::string & utf8_string)
 // return the given UTF-32 code point as a UTF-8 encoded string
 std::string utf32_to_utf8(const uint32_t c32)
 {
+    assert(valid_utf32(c32));
+
     std::string result;
     if (c32 <= 0x7F) {
         result += static_cast<char>(c32);                           // 0xxxxxxx
@@ -401,14 +405,12 @@ std::string utf32_to_utf8(const uint32_t c32)
         result += static_cast<char>(0x80 | ((c32 >> 6) & 0x3F));    // 10xxxxxx
         result += static_cast<char>(0x80 | (c32 & 0x3F));           // 10xxxxxx
     }
-    else if (c32 <= 0x10FFFF) {
+    else {
         result += static_cast<char>(0xF0 | (c32 >> 18));            // 11110xxx
         result += static_cast<char>(0x80 | ((c32 >> 12) & 0x3F));   // 10xxxxxx
         result += static_cast<char>(0x80 | ((c32 >> 6) & 0x3F));    // 10xxxxxx
         result += static_cast<char>(0x80 | (c32 & 0x3F));           // 10xxxxxx
     }
-    else
-        throw std::runtime_error("utf32_to_utf8: invalid UTF-32 value");
     return result;
 }
 
@@ -421,7 +423,7 @@ std::string utf32_to_utf8(const uint32_t c32)
 uint32_t uppercase_utf32(const uint32_t c32)
 {
     if (c32 < 0x80) {
-        // ASCII is likely to be common, and is special case that can be done quickly
+        // ASCII is likely to be common, and is a special case that can be done quickly
         if ('a' <= c32 and c32 <= 'z')
             return c32 - 0x20;
         return c32;
@@ -1029,6 +1031,20 @@ DEF_TEST_FUNC(eliza_uppercase_test)
         ","                 // 'COMMA' (U+002C)
         "MAYBE THE NERVOUSNESS WAS THERE BEFORE"
         );
+
+    auto expect_exception = [](const std::string & input) -> std::string {
+        try {
+            return eliza_uppercase(input);
+        }
+        catch (const std::exception & e) {
+            return e.what();
+        }
+    };
+
+    std::string result = expect_exception("Surrogate \xED\xA0\x80");
+    TEST_EQUAL(result, "utf8_to_utf32: invalid code point");
+    result = expect_exception("Outside Unicode range \xF4\x90\x80\x80");
+    TEST_EQUAL(result, "utf8_to_utf32: invalid code point");
 }
 
 
@@ -5460,8 +5476,6 @@ DEF_TEST_FUNC(test_empty_memory_input_bug_segmentation_fault)
 
 DEF_TEST_FUNC(test_max_transformations)
 {
-    // Regression test for segmentation fault in rule_memory::create_memory().
-
     const char * script_text =
         "()\n"
 
@@ -6017,7 +6031,17 @@ DEF_TEST_FUNC(script_and_conversation_test)
     
         /*  Naturally, Weizenbaum would have wanted to show ELIZA in a
             good light; if it did not create the illusion of understanding,
-            the whole exercise would have been much ado about nothing. */
+            the whole exercise would have been much ado about nothing.
+
+            I'm not suggesting that this conversation proves ELIZA is
+            obviously not human. It's just one of any number of conversations
+            you could have with ELIZA/DOCTOR where that illusion of
+            understanding is pretty thin.
+
+            I think Weizenbaum thought he should appear serious, so dressed
+            up ELIZA in a moral panic and pretended he wasn't doing stuff
+            for fun, and worse, criticised others for being honest about how
+            much fun they were having. */
     };
 
     {
